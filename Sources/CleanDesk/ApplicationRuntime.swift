@@ -54,7 +54,8 @@ final class ApplicationRuntime {
         // ProcessInfo.environment (which may be cached) into the launch request.
         unsetenv("ELECTRON_RUN_AS_NODE")
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
+        configuration.activates = !app.shouldHide
+        configuration.hides = app.shouldHide
         configuration.createsNewApplicationInstance = false
         workspace.openApplication(at: url, configuration: configuration) { [weak self] application, error in
             Task { @MainActor in

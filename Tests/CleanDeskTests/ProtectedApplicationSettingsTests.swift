@@ -20,6 +20,22 @@ final class ProtectedApplicationSettingsTests: XCTestCase {
         SavedApplication(id: id, name: "Example", bundleIdentifier: bundleIdentifier, path: path)
     }
 
+    func testLegacyFavouriteDefaultsToOpenAndRemembersBothOptions() throws {
+        try withDefaults { defaults, settings in
+            let legacy = #"[{"id":"bundle:test.example","name":"Example","bundleIdentifier":"test.example"}]"#
+            defaults.set(Data(legacy.utf8), forKey: key)
+            guard case .valid(var apps) = settings.load() else { return XCTFail("Missing favourite") }
+            XCTAssertTrue(apps[0].shouldOpen)
+            XCTAssertFalse(apps[0].shouldHide)
+            apps[0].openIfClosed = false
+            apps[0].hideOnCleanup = true
+            try settings.save(apps)
+            guard case .valid(let saved) = settings.load() else { return XCTFail("Missing favourite") }
+            XCTAssertFalse(saved[0].shouldOpen)
+            XCTAssertTrue(saved[0].shouldHide)
+        }
+    }
+
     func testMissingSelectionDoesNotBecomeAnExplicitEmptyChoice() {
         withDefaults { defaults, settings in
             guard case .missing = settings.load() else { return XCTFail("Expected a missing selection") }

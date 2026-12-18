@@ -13,6 +13,11 @@ struct SavedApplication: Identifiable, Codable {
     let name: String
     let bundleIdentifier: String?
     let path: String?
+    var openIfClosed: Bool? = nil
+    var hideOnCleanup: Bool? = nil
+
+    var shouldOpen: Bool { openIfClosed ?? true }
+    var shouldHide: Bool { hideOnCleanup ?? false }
 
     @MainActor var icon: NSImage {
         ApplicationIconCache.shared.icon(for: self)

@@ -5,6 +5,46 @@ import CleanDeskCore
 
 @MainActor
 final class CleanupCoordinatorTests: XCTestCase {
+    func testFavouriteOptionsAreIndependent() async {
+        for shouldOpen in [false, true] {
+            for shouldHide in [false, true] {
+                let world = CleanupWorld()
+                var app = world.saved("Browser")
+                app.openIfClosed = shouldOpen
+                app.hideOnCleanup = shouldHide
+                world.onLaunch = { saved, completion in
+                    completion(world.add(saved.name, pid: 12), nil)
+                }
+                let coordinator = world.coordinator()
+                await coordinator.clean(protectedApps: [app], cleanDesktop: false)
+                let expected = shouldHide ? ["launch:Browser", "hide:Browser"] : ["launch:Browser"]
+                XCTAssertEqual(world.events, shouldOpen ? expected : [])
+                assertSuccessful(coordinator.reconcile())
+                if !shouldOpen { _ = world.add("Browser", pid: 12) }
+                world.events = []
+                await coordinator.clean(protectedApps: [app], cleanDesktop: false)
+                XCTAssertEqual(world.events, shouldHide && !shouldOpen ? ["hide:Browser"] : [])
+                XCTAssertFalse(world.processes[0].isTerminated)
+                await coordinator.clean(protectedApps: [app], cleanDesktop: false, mode: .closeAll)
+                XCTAssertEqual(world.events.last, "quit:Browser")
+            }
+        }
+    }
+
+    func testHiddenFinderStaysHiddenAndFailedHideIsReported() async {
+        let world = CleanupWorld()
+        let browser = world.add("Browser", pid: 12)
+        browser.acceptsHide = false
+        var app = browser.saved
+        app.hideOnCleanup = true
+        var finder = world.add("Finder", pid: 11, bundle: "com.apple.finder", hidden: true).saved
+        finder.hideOnCleanup = true
+        let coordinator = world.coordinator()
+        await coordinator.clean(protectedApps: [app, finder], cleanDesktop: false)
+        XCTAssertEqual(world.events, ["hide:Browser"])
+        XCTAssertEqual(coordinator.reconcile().hideFailures, ["Browser"])
+    }
+
     func testCleanAllClosesFavouritesWithoutLaunchingMissingFavourites() async {
         let world = CleanupWorld()
         let favourite = world.add("Browser", pid: 12)

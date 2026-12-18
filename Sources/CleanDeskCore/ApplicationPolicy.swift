@@ -65,6 +65,10 @@ public struct ApplicationPolicy {
         return !protectedKeys.contains(key)
     }
 
+    public func canHideFavourite(_ app: RunningApplicationRecord) -> Bool {
+        !app.isHidden && (isEligible(app) || shouldHide(app, protectedKeys: []))
+    }
+
     /// Finder manages the Desktop, so clean up its visible windows by hiding
     /// the application without terminating its process.
     public func shouldHide(_ app: RunningApplicationRecord, protectedKeys: Set<String>) -> Bool {

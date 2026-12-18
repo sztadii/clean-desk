@@ -37,6 +37,7 @@ final class AppStore: ObservableObject {
     private var desktopFailures: [String] = []
     private var desktopAccessDenied = false
     @Published private var runningKeys: Set<String> = []
+    @Published private var visibleRunningKeys: Set<String> = []
     @Published private var hiddenRunningKeys: Set<String> = []
     private var cleanupDesktopAccessDenied = false
     private let cleanDesktopKey = "cleanDesktopEnabled.v1"
@@ -73,7 +74,8 @@ final class AppStore: ObservableObject {
         let hasDesktopFiles = cleanDesktopEnabled && (desktopFileCount ?? 0) > 0
         switch mode {
         case .keepFavourites:
-            guard targetCount == 0, launchCount == 0, !hasDesktopFiles else { return nil }
+            let needsHiding = protectedApps.contains { $0.shouldHide && visibleRunningKeys.contains($0.id) }
+            guard targetCount == 0, launchCount == 0, !needsHiding, !hasDesktopFiles else { return nil }
             return "Nothing to clean"
         case .closeAll:
             guard applications.isEmpty, !hasDesktopFiles else { return nil }
@@ -113,7 +115,9 @@ final class AppStore: ObservableObject {
                     id: app.id,
                     name: ApplicationName.displayName(for: runtime.resolve(app), fallback: app.name),
                     bundleIdentifier: app.bundleIdentifier,
-                    path: app.path
+                    path: app.path,
+                    openIfClosed: app.openIfClosed,
+                    hideOnCleanup: app.hideOnCleanup
                 )
             }
         case .missing:
@@ -152,7 +156,8 @@ final class AppStore: ObservableObject {
     func isRunning(_ app: SavedApplication) -> Bool { runningKeys.contains(app.id) }
 
     func needsOpening(_ app: SavedApplication) -> Bool {
-        !isRunning(app) || (app.bundleIdentifier?.lowercased() == "com.apple.finder" && hiddenRunningKeys.contains(app.id))
+        if !isRunning(app) { return app.shouldOpen }
+        return !app.shouldHide && app.bundleIdentifier?.lowercased() == "com.apple.finder" && hiddenRunningKeys.contains(app.id)
     }
 
     func toggleOnboardingApplication(_ app: SavedApplication) {
@@ -206,6 +211,13 @@ final class AppStore: ObservableObject {
         saveProtection()
     }
 
+    func updateFavourite(_ app: SavedApplication, _ option: WritableKeyPath<SavedApplication, Bool?>, enabled: Bool) {
+        guard !needsOnboarding, !isCleaning,
+              let index = protectedApps.firstIndex(where: { $0.id == app.id }) else { return }
+        protectedApps[index][keyPath: option] = enabled
+        saveProtection()
+    }
+
     func removeProtection(_ app: SavedApplication) {
         guard !needsOnboarding, !isCleaning else { return }
         protectedApps.removeAll { $0.id == app.id }
@@ -230,6 +242,8 @@ final class AppStore: ObservableObject {
         let running = runtime.runningApplications()
         let records = running.map(\.record)
         let newRunningKeys = Set(records.compactMap(\.applicationKey))
+        let newVisibleKeys = Set(records.filter { policy.canHideFavourite($0) }.compactMap(\.applicationKey))
+        if visibleRunningKeys != newVisibleKeys { visibleRunningKeys = newVisibleKeys }
         let newHiddenKeys = Set(records.filter(\.isHidden).compactMap(\.applicationKey))
         if runningKeys != newRunningKeys { runningKeys = newRunningKeys }
         if hiddenRunningKeys != newHiddenKeys { hiddenRunningKeys = newHiddenKeys }
@@ -395,7 +409,7 @@ final class AppStore: ObservableObject {
         var details: [String] = []
         if !remaining.isEmpty { details.append("Check these apps for unsaved changes or a request to confirm quitting.") }
         if !launchFailures.isEmpty { details.append("Some selected apps could not be opened.") }
-        if !hideFailures.isEmpty { details.append("Finder could not be hidden. Try cleaning again.") }
+        if !hideFailures.isEmpty { details.append("Some apps could not be hidden. Try cleaning again.") }
         if !showFailures.isEmpty { details.append("Finder could not be shown. Try cleaning again.") }
         if !allDesktopFailures.isEmpty { details.append(contentsOf: allDesktopFailures) }
         let detail = details.joined(separator: " ")

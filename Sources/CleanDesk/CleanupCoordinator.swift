@@ -129,11 +129,14 @@ final class CleanupCoordinator {
 
         let protectedApps = mode == .closeAll ? [] : protectedApps
         let protectedKeys = Set(protectedApps.map(\.id))
+        let hideKeys = Set(protectedApps.filter(\.shouldHide).map(\.id))
         let running = environment.runningApplications().filter { !$0.isTerminated }.map { ($0, $0.record) }
         let plan = DeskPlan(running: running.map { $0.1 }, protectedKeys: protectedKeys, policy: policy)
         let terminationPIDs = Set(plan.processesToTerminate.map(\.processIdentifier))
         let hidingPIDs = Set(plan.processesToHide.map(\.processIdentifier))
-        let showingPIDs = Set(plan.processesToUnhide.map(\.processIdentifier))
+        let showingPIDs = Set(plan.processesToUnhide.filter { record in
+            record.applicationKey.map(hideKeys.contains) != true
+        }.map(\.processIdentifier))
         let actionPIDs = terminationPIDs.union(hidingPIDs).union(showingPIDs)
         // Reading a row can load its icon. Keep background processes in the plan's
         // running identities, but build presentation data only for actual targets.
@@ -141,7 +144,7 @@ final class CleanupCoordinator {
             guard actionPIDs.contains(record.processIdentifier) else { return nil }
             return Request(process, original: record)
         }
-        launchAttempts = protectedApps.filter { plan.applicationKeysToLaunch.contains($0.id) }.map(LaunchAttempt.init)
+        launchAttempts = protectedApps.filter { $0.shouldOpen && plan.applicationKeysToLaunch.contains($0.id) }.map(LaunchAttempt.init)
 
         // Finish Desktop work before quitting apps can create new saved documents.
         if cleanDesktop {
@@ -194,10 +197,23 @@ final class CleanupCoordinator {
             pendingHiding.append(request)
             request.process.hide()
         }
+        // Include favourites launched during this cleanup.
+        if !hideKeys.isEmpty {
+            for process in environment.runningApplications() {
+                guard isActive(session) else { return }
+                let record = process.record
+                guard let key = record.applicationKey, hideKeys.contains(key),
+                      policy.canHideFavourite(record) else { continue }
+                let request = Request(process, original: record)
+                guard let current = request.current, policy.canHideFavourite(current) else { continue }
+                pendingHiding.append(request)
+                process.hide()
+            }
+        }
         _ = await wait(session: session, timeout: 1, interval: 100_000_000, while: {
             self.pendingHiding.contains { request in
                 guard let current = request.current else { return false }
-                return !current.isHidden && current.hasVisibleWindows
+                return self.policy.canHideFavourite(current)
             }
         })
     }
@@ -228,7 +244,7 @@ final class CleanupCoordinator {
         requestedTermination.removeAll { $0.current == nil }
         pendingHiding.removeAll { request in
             guard let current = request.current else { return true }
-            return current.isHidden || !current.hasVisibleWindows
+            return !policy.canHideFavourite(current)
         }
         pendingShowing.removeAll { request in
             guard let current = request.current else { return true }

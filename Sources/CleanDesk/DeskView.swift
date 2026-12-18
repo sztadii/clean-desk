@@ -5,6 +5,8 @@ struct DeskView: View {
     @ObservedObject var store: AppStore
     let quit: () -> Void
     @State private var showingCloseAllConfirmation = false
+    @State private var expandedFavouriteID: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page: Page = .dashboard
     @Environment(\.colorScheme) private var colorScheme
 
@@ -189,46 +191,97 @@ struct DeskView: View {
     }
 
     private func savedRow(_ app: SavedApplication) -> some View {
-        Button { store.removeProtection(app) } label: {
+        let expanded = expandedFavouriteID == app.id
+        return VStack(spacing: 0) {
             HStack(spacing: 11) {
-                AppGlyph(image: app.icon)
-                Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 8)
-                if store.needsOpening(app) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 8))
-                            .accessibilityHidden(true)
-                        Text("Will open")
-                            .font(.system(size: 10, weight: .medium))
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                        expandedFavouriteID = expanded ? nil : app.id
                     }
-                    .foregroundStyle(accent)
-                    .fixedSize()
+                } label: {
+                    HStack(spacing: 11) {
+                        AppGlyph(image: app.icon)
+                        Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if store.needsOpening(app) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "play.fill").font(.system(size: 8)).accessibilityHidden(true)
+                                Text("Will open").font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundStyle(accent)
+                            .fixedSize()
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, PanelLayout.rowInset)
+                    .frame(height: PanelLayout.rowHeight)
+                    .contentShape(Rectangle())
                 }
-                RowAction(symbol: "minus", tint: accent)
+                .buttonStyle(AppRowStyle(tint: accent))
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                membershipButton(app.name, selected: true) {
+                    if expanded { expandedFavouriteID = nil }
+                    store.removeProtection(app)
+                }
             }
-            .padding(.horizontal, PanelLayout.rowInset).frame(height: PanelLayout.rowHeight)
-            .background(PanelSurface(tint: accent))
-            .contentShape(RoundedRectangle(cornerRadius: PanelLayout.cornerRadius))
+            .padding(.trailing, PanelLayout.rowInset)
+
+            if expanded {
+                VStack(spacing: 8) {
+                    Divider()
+                    favouriteToggle("Open if closed", app: app, option: \.openIfClosed, enabled: app.shouldOpen)
+                    favouriteToggle("Hide", app: app, option: \.hideOnCleanup, enabled: app.shouldHide)
+                }
+                .padding(.horizontal, PanelLayout.rowInset)
+                .padding(.bottom, PanelLayout.rowInset)
+                .transition(.opacity)
+            }
         }
-        .buttonStyle(AppRowStyle(tint: accent))
+        .background(PanelSurface(tint: accent))
         .disabledWithReason(store.cleaningDisabledReason)
     }
 
-    private func closingRow(_ app: ManagedApplication) -> some View {
-        Button { store.toggleProtection(app) } label: {
-            HStack(spacing: 11) {
-                AppGlyph(image: app.icon)
-                Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Spacer(minLength: 8)
-                RowAction(symbol: "plus", tint: danger)
-            }
-            .padding(.horizontal, PanelLayout.rowInset).frame(height: PanelLayout.rowHeight)
-            .background(PanelSurface(tint: danger))
-            .contentShape(RoundedRectangle(cornerRadius: PanelLayout.cornerRadius))
+    private func favouriteToggle(
+        _ title: String, app: SavedApplication, option: WritableKeyPath<SavedApplication, Bool?>, enabled: Bool
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { enabled },
+            set: { store.updateFavourite(app, option, enabled: $0) }
+        )) {
+            Text(title)
+                .font(.system(size: 13))
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(AppRowStyle(tint: danger))
+        .toggleStyle(.switch)
+        .controlSize(.regular)
+        .pointingHand(isEnabled: !store.isCleaning)
+    }
+
+    private func closingRow(_ app: ManagedApplication) -> some View {
+        HStack(spacing: 11) {
+            AppGlyph(image: app.icon)
+            Text(app.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 8)
+            membershipButton(app.name, selected: false) { store.toggleProtection(app) }
+        }
+        .padding(.horizontal, PanelLayout.rowInset).frame(height: PanelLayout.rowHeight)
+        .background(PanelSurface(tint: danger))
         .disabledWithReason(store.cleaningDisabledReason)
+    }
+
+    private func membershipButton(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        let tint = selected ? accent : danger
+        return Button(action: action) {
+            RowAction(symbol: selected ? "minus" : "plus", tint: tint)
+                .contentShape(Circle())
+        }
+        .buttonStyle(AppRowStyle(tint: tint, cornerRadius: 12))
+        .accessibilityLabel(selected ? "Remove \(name) from favourites" : "Add \(name) to favourites")
     }
 
     private func chooseApplication() { page = .apps }
